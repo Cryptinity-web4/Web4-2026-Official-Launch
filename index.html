@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>CRYPTINITY | Web4 Ecosystem</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Icons & Fonts -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700;900&display=swap" rel="stylesheet">
+    
+    <!-- Alerts -->
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+    <style>
+        /* CORE VARIABLES & FB THEME */
+        :root {
+            --fb-blue: #1877F2;
+            --fb-bg: #F0F2F5;
+            --dark-bg: #18191A;
+            --dark-card: #242526;
+            --neon: #00e5ff;
+        }
+
+        body {
+            font-family: 'Roboto', sans-serif;
+            background-color: var(--fb-bg);
+            -webkit-tap-highlight-color: transparent;
+            overscroll-behavior-y: none;
+            color: #050505;
+        }
+        
+        /* Dark Mode Support (Future proofing) */
+        body.dark-mode {
+            background-color: var(--dark-bg);
+            color: #E4E6EB;
+        }
+
+        /* UTILITIES */
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+
+        /* ANIMATIONS */
+        @keyframes glow {
+            0% { filter: drop-shadow(0 0 2px var(--neon)); }
+            50% { filter: drop-shadow(0 0 10px var(--neon)); }
+            100% { filter: drop-shadow(0 0 2px var(--neon)); }
+        }
+        .logo-glow { animation: glow 2s infinite ease-in-out; }
+
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+        .spin-fan { animation: spin 0.6s linear infinite; }
+
+        /* APP CONTAINER */
+        #app-viewport {
+            max-width: 480px;
+            margin: 0 auto;
+            background: #fff;
+            min-height: 100vh;
+            position: relative;
+            box-shadow: 0 0 20px rgba(0,0,0,0.1);
+        }
+    </style>
+</head>
+<body>
+
+<div id="app-viewport">
+    <!-- Loading State -->
+    <div id="loading-screen" class="h-screen flex flex-col items-center justify-center bg-[#1877F2] text-white z-50 fixed inset-0 max-w-[480px] mx-auto">
+        <i class="fas fa-infinity text-6xl mb-4 logo-glow"></i>
+        <p class="animate-pulse font-bold tracking-widest">CONNECTING TO WEB4...</p>
+    </div>
+</div>
+
+<!-- FIREBASE & APP LOGIC -->
+<script type="module">
+    // 1. IMPORT FIREBASE (Modular SDK)
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+    import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+    import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, doc, setDoc, updateDoc, getDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+    // 2. CONFIGURATION (User Provided)
+    const firebaseConfig = {
+        apiKey: "AIzaSyA07f3kuyjbvlHi5nxFFhRKARw9yP0R9GI",
+        authDomain: "cryptinity-7967a.firebaseapp.com",
+        projectId: "cryptinity-7967a",
+        storageBucket: "cryptinity-7967a.firebasestorage.app",
+        messagingSenderId: "934037242924",
+        appId: "1:934037242924:web:c4da3acc462c62164a3d89"
+    };
+
+    // 3. INITIALIZE
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    
+    const NEWS_API_KEY = 'pub_6ea632d6b9aa4a67860495e766e8d565';
+    // Launch Date: 60 Days from now (Static reference point for demo consistency, or saved to DB)
+    const LAUNCH_DATE = new Date().getTime() + (60 * 24 * 60 * 60 * 1000); 
+
+    // 4. GLOBAL STATE
+    let STATE = {
+        view: 'feed', // Default view after login
+        user: null,
+        posts: [],
+        news: [],
+        mining: { active: false, interval: null }
+    };
+
+    const DOM = document.getElementById('app-viewport');
+    const LOADING = document.getElementById('loading-screen');
+
+    // =========================================
+    // AUTHENTICATION & STARTUP
+    // =========================================
+    
+    onAuthStateChanged(auth, async (user) => {
+        if (user) {
+            // User is signed in.
+            const userRef = doc(db, "users", user.uid);
+            const userSnap = await getDoc(userRef);
+
+            if (userSnap.exists()) {
+                STATE.user = userSnap.data();
+            } else {
+                // New User Setup
+                const newUser = {
+                    uid: user.uid,
+                    name: `Web3 User ${user.uid.substring(0,4)}`,
+                    avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${user.uid}`,
+                    cover: 'https://images.unsplash.com/photo-1639762681485-074b7f938ba0?w=800',
+                    bio: 'Ready for the Web4 revolution.',
+                    balance: 0.00000000,
+                    walletAddress: '0x' + Math.random().toString(16).substr(2, 40),
+                    createdAt: serverTimestamp()
+                };
+                await setDoc(userRef, newUser);
+                STATE.user = newUser;
+            }
+
+            // Start App Listeners
+            initDataListeners();
+            fetchNews();
+            LOADING.style.display = 'none'; // Hide loader
+            render();
+            
+        } else {
+            // User is signed out. Show Login.
+            LOADING.style.display = 'none';
+            STATE.view = 'login';
+            render();
+        }
+    });
+
+    // =========================================
+    // CORE FUNCTIONS (Attached to Window)
+    // =========================================
+
+    window.connectWallet = async function() {
+        LOADING.style.display = 'flex';
+        try {
+            await signInAnonymously(auth);
+            // onAuthStateChanged will handle the rest
+        } catch (error) {
+            console.error(error);
+            Swal.fire('Connection Error', error.message, 'error');
+            LOADING.style.display = 'none';
+        }
+    }
+
+    window.navigate = function(page) {
+        STATE.view = page;
+        render();
+    }
+
+    window.handlePost = async function() {
+        const input = document.getElementById('post-input');
+        const text = input.value.trim();
+        if(!text) return;
+
+        try {
+            await addDoc(collection(db, "posts"), {
+                uid: STATE.user.uid,
+                author: STATE.user.name,
+                avatar: STATE.user.avatar,
+                text: text,
+                likes: 0,
+                timestamp: serverTimestamp()
+            });
+            input.value = '';
+            Swal.fire({
+                icon: 'success',
+                title: 'Posted to Blockchain',
+                toast: true,
+                position: 'top-end',
+                showConfirmButton: false,
+                timer: 1500
+            });
+        } catch(e) {
+            console.error("Error posting: ", e);
+        }
+    }
+
+    window.toggleMining = function() {
+        STATE.mining.active = !STATE.mining.active;
+        render(); // Update UI button state immediately
+
+        if (STATE.mining.active) {
+            Swal.fire('Mining Started', 'Rig is hashing at 15 MH/s', 'success');
+            
+            // Local UI Update Loop (Fast)
+            STATE.mining.interval = setInterval(() => {
+                const balEl = document.getElementById('live-balance');
+                if(balEl) {
+                    let current = parseFloat(balEl.innerText);
+                    let added = 0.00000050; // visual increment
+                    balEl.innerText = (current + added).toFixed(8);
+                }
+            }, 1000);
+
+            // Cloud Save Loop (Slow - every 10s to save writes)
+            STATE.mining.saveInterval = setInterval(async () => {
+                if(STATE.user) {
+                    const userRef = doc(db, "users", STATE.user.uid);
+                    // Increment logic safely handled by just getting current state + earned
+                    // For simplicity in this demo, we assume the client calculation is trusted. 
+                    // In a real dApp, this happens on server.
+                    await updateDoc(userRef, {
+                        balance: STATE.user.balance + (0.00000050 * 10) // 10 seconds worth
+                    });
+                    // Sync local state
+                    STATE.user.balance += (0.00000050 * 10);
+                }
+            }, 10000);
+        } else {
+            clearInterval(STATE.mining.interval);
+            clearInterval(STATE.mining.saveInterval);
+            Swal.fire('Mining Paused', 'Hardware released.', 'info');
+        }
+    }
+
+    window.updateProfile = async function(field, value) {
+        // Simple update wrapper
+        const userRef = doc(db, "users", STATE.user.uid);
+        await updateDoc(userRef, { [field]: value });
+        STATE.user[field] = value; // Optimistic update
+        render();
+    }
+
+    // =========================================
+    // DATA HANDLING
+    // =========================================
+
+    function initDataListeners() {
+        // Listen to Posts
+        const q = query(collection(db, "posts"), orderBy("timestamp", "desc"));
+        onSnapshot(q, (snapshot) => {
+            STATE.posts = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+            if(STATE.view === 'feed') render();
+        });
+
+        // Listen to User Data (Balance updates from other devices)
+        onSnapshot(doc(db, "users", STATE.user.uid), (doc) => {
+            if(doc.exists()) {
+                // Only update balance if not mining locally to avoid jitter
+                if(!STATE.mining.active) {
+                    STATE.user = doc.data();
+                    if(STATE.view === 'mining' || STATE.view === 'wallet') render();
+                }
+            }
+        });
+    }
+
+    async function fetchNews() {
+        // Fallback data in case API limit is reached
+        const fallback = [
+            { title: "Bitcoin Reaches New All-Time High", image_url: "https://images.unsplash.com/photo-1518546305927-5a555bb7020d?w=400", source_id: "CoinDesk" },
+            { title: "Cryptinity Mainnet Launch Scheduled", image_url: "https://images.unsplash.com/photo-1621416894569-0f39ed31d247?w=400", source_id: "Official" },
+            { title: "Web4 Adoption Grows Globally", image_url: null, source_id: "TechCrunch" }
+        ];
+
+        try {
+            const res = await fetch(`https://newsdata.io/api/1/crypto?apikey=${NEWS_API_KEY}&language=en`);
+            const data = await res.json();
+            STATE.news = data.results && data.results.length > 0 ? data.results : fallback;
+        } catch (e) {
+            console.log("News API Error, using fallback");
+            STATE.news = fallback;
+        }
+    }
+
+    function getCountdown() {
+        const now = new Date().getTime();
+        const dist = LAUNCH_DATE - now;
+        const d = Math.floor(dist / (1000 * 60 * 60 * 24));
+        const h = Math.floor((dist % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+        return `${d}d ${h}h`;
+    }
+
+    // =========================================
+    // UI VIEWS (Render Functions)
+    // =========================================
+
+    function render() {
+        if(STATE.view === 'login') {
+            DOM.innerHTML = LoginView();
+            return;
+        }
+
+        let content = '';
+        const header = Header();
+        const nav = BottomNav();
+
+        switch(STATE.view) {
+            case 'feed': content = FeedView(); break;
+            case 'mining': content = MiningView(); break;
+            case 'wallet': content = WalletView(); break;
+            case 'profile': content = ProfileView(); break;
+            case 'menu': content = MenuView(); break;
+            case 'whitepaper': content = WhitepaperView(); break;
+        }
+
+        DOM.innerHTML = header + '<div class="pt-14 pb-20 page-content">' + content + '</div>' + nav;
+        
+        // Post-render DOM manipulations
+        updateCountdownUI();
+    }
+
+    function updateCountdownUI() {
+        const el = document.getElementById('countdown-timer');
+        if(el) el.innerText = getCountdown();
+    }
+
+    // --- TEMPLATES ---
+
+    function LoginView() {
+        return `
+        <div class="h-screen w-full flex flex-col items-center justify-center bg-[#1877F2] text-white relative overflow-hidden">
+            <div class="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-20"></div>
+            <div class="z-10 flex flex-col items-center mb-10">
+                <i class="fas fa-infinity text-8xl mb-4 logo-glow text-[#00e5ff]"></i>
+                <h1 class="text-4xl font-black tracking-tighter">CRYPTINITY</h1>
+                <p class="text-blue-200 tracking-[0.2em] text-sm">WEB4 SUPER APP</p>
+            </div>
+            <div class="z-10 bg-white/10 backdrop-blur border border-white/20 p-6 rounded-2xl w-80 text-center shadow-xl">
+                <p class="text-sm mb-4">Connect your wallet to authenticate securely with Firebase.</p>
+                <button onclick="connectWallet()" class="w-full bg-white text-[#1877F2] py-3 rounded-lg font-bold shadow-lg active:scale-95 transition flex items-center justify-center gap-2">
+                    <i class="fas fa-wallet"></i> Connect Web3
+                </button>
+                <div class="mt-4 pt-4 border-t border-white/10">
+                    <div class="text-[10px] uppercase text-blue-200">Mainnet Launch In</div>
+                    <div class="text-xl font-mono font-bold text-yellow-300">${getCountdown()}</div>
+                </div>
+            </div>
+        </div>`;
+    }
+
+    function Header() {
+        return `
+        <div class="bg-[#1877F2] p-2 flex justify-between items-center fixed top-0 w-full max-w-[480px] z-40 shadow-md">
+            <div class="flex items-center gap-2 cursor-pointer" onclick="navigate('feed')">
+                <i class="fas fa-infinity text-white text-2xl logo-glow"></i>
+                <span class="text-white font-black text-xl tracking-tight">CRYPTINITY</span>
+            </div>
+            <div class="flex gap-2">
+                <div class="w-9 h-9 bg-white/20 rounded-full flex items-center justify-center text-white backdrop-blur-sm cursor-pointer">
+                    <i class="fas fa-search"></i>
+                </div>
+                <div class="w-9 h-9 bg-white/20 rounded-full flex items-center justify-center text-white backdrop-blur-sm cursor-pointer relative">
+                    <i class="fab fa-facebook-messenger"></i>
+                    <span class="absolute top-0 right-0 w-3 h-3 bg-red-500 rounded-full border-2 border-[#1877F2]"></span>
+                </div>
+            </div>
+        </div>`;
+    }
+
+    function BottomNav() {
+        const activeClass = "text-[#1877F2]";
+        const inactiveClass = "text-gray-400";
+        return `
+        <div class="fixed bottom-0 w-full max-w-[480px] bg-white border-t border-gray-200 flex justify-around py-2 z-40 pb-safe">
+            <button onclick="navigate('feed')" class="flex flex-col items-center p-2 ${STATE.view === 'feed' ? activeClass : inactiveClass}">
+                <i class="fas fa-home text-xl mb-0.5"></i>
+                <span class="text-[10px] font-medium">Home</span>
+            </button>
+            <button onclick="navigate('mining')" class="flex flex-col items-center p-2 ${STATE.view === 'mining' ? activeClass : inactiveClass} relative">
+                <i class="fas fa-microchip text-xl mb-0.5"></i>
+                <span class="text-[10px] font-medium">Mining</span>
+                ${STATE.mining.active ? '<span class="absolute top-2 right-3 w-2 h-2 bg-green-500 rounded-full animate-ping"></span>' : ''}
+            </button>
+            <button onclick="navigate('wallet')" class="flex flex-col items-center p-2 ${STATE.view === 'wallet' ? activeClass : inactiveClass}">
+                <i class="fas fa-wallet text-xl mb-0.5"></i>
+                <span class="text-[10px] font-medium">Wallet</span>
+            </button>
+            <button onclick="navigate('profile')" class="flex flex-col items-center p-2 ${STATE.view === 'profile' ? activeClass : inactiveClass}">
+                <i class="fas fa-user-circle text-xl mb-0.5"></i>
+                <span class="text-[10px] font-medium">Profile</span>
+            </button>
+            <button onclick="navigate('menu')" class="flex flex-col items-center p-2 ${STATE.view === 'menu' ? activeClass : inactiveClass}">
+                <i class="fas fa-bars text-xl mb-0.5"></i>
+                <span class="text-[10px] font-medium">Menu</span>
+            </button>
+        </div>`;
+    }
+
+    function FeedView() {
+        // News
+        const newsHtml = STATE.news.map(n => `
+            <div class="min-w-[120px] w-[120px] h-[180px] bg-gray-800 rounded-xl overflow-hidden relative mr-2 flex-shrink-0 border border-gray-600">
+                <img src="${n.image_url || 'https://via.placeholder.com/150'}" class="w-full h-full object-cover opacity-60">
+                <div class="absolute bottom-2 left-2 right-2">
+                    <p class="text-white text-[10px] font-bold leading-tight line-clamp-3">${n.title}</p>
+                </div>
+                <div class="absolute top-2 left-2 w-6 h-6 rounded-full border border-blue-500 bg-white p-0.5">
+                     <i class="fas fa-bolt text-yellow-500 text-xs flex justify-center mt-0.5"></i>
+                </div>
+            </div>
+        `).join('');
+
+        // Posts
+        const postsHtml = STATE.posts.map(p => {
+            const time = p.timestamp ? new Date(p.timestamp.toDate()).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : 'Just now';
+            return `
+            <div class="bg-white mb-2 p-3 shadow-sm">
+                <div class="flex items-center gap-2 mb-2">
+                    <img src="${p.avatar}" class="w-10 h-10 rounded-full bg-gray-200">
+                    <div>
+                        <h4 class="font-bold text-gray-900 text-sm">${p.author}</h4>
+                        <div class="text-xs text-gray-500 flex items-center gap-1">
+                            <span>${time}</span> • <i class="fas fa-globe-americas"></i>
+                        </div>
+                    </div>
+                </div>
+                <p class="text-sm text-gray-800 mb-2 leading-relaxed">${p.text}</p>
+                <div class="border-t pt-2 flex justify-between text-gray-500 text-sm font-medium">
+                    <button class="flex-1 flex items-center justify-center gap-1 active:bg-gray-100 py-1 rounded"><i class="far fa-thumbs-up"></i> Like</button>
+                    <button class="flex-1 flex items-center justify-center gap-1 active:bg-gray-100 py-1 rounded"><i class="far fa-comment-alt"></i> Comment</button>
+                    <button class="flex-1 flex items-center justify-center gap-1 active:bg-gray-100 py-1 rounded"><i class="fas fa-share"></i> Share</button>
+                </div>
+            </div>`;
+        }).join('');
+
+        return `
+        <!-- Create Post -->
+        <div class="bg-white p-3 mb-2 shadow-sm flex gap-2">
+            <img src="${STATE.user.avatar}" class="w-10 h-10 rounded-full bg-gray-200">
+            <div class="flex-1">
+                <input id="post-input" type="text" placeholder="Write on the blockchain..." class="w-full bg-gray-100 rounded-full px-4 py-2 text-sm outline-none mb-2 transition focus:ring-1 focus:ring-blue-500">
+                <div class="flex justify-between items-center px-1">
+                    <div class="flex gap-4 text-gray-500 text-xs font-bold">
+                        <span class="flex items-center gap-1"><i class="fas fa-video text-red-500"></i> Live</span>
+                        <span class="flex items-center gap-1"><i class="fas fa-image text-green-500"></i> Photo</span>
+                    </div>
+                    <button onclick="handlePost()" class="bg-[#1877F2] text-white px-4 py-1 rounded-md text-xs font-bold shadow-sm">Post</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Stories / News -->
+        <div class="bg-white py-3 pl-3 shadow-sm mb-2 overflow-x-auto hide-scrollbar flex">
+            <div class="min-w-[100px] w-[100px] h-[180px] bg-gray-100 rounded-xl relative overflow-hidden mr-2 flex-shrink-0 border border-gray-200">
+                <img src="${STATE.user.avatar}" class="w-full h-2/3 object-cover">
+                <div class="absolute bottom-0 w-full h-1/3 bg-white flex flex-col items-center pt-6">
+                     <span class="text-xs font-bold">Create Story</span>
+                </div>
+                <div class="absolute bottom-[28%] left-1/2 transform -translate-x-1/2 w-8 h-8 bg-[#1877F2] border-2 border-white rounded-full flex items-center justify-center text-white">
+                    <i class="fas fa-plus"></i>
+                </div>
+            </div>
+            ${newsHtml}
+        </div>
+
+        <!-- Feed List -->
+        <div>${postsHtml}</div>
+        `;
+    }
+
+    function MiningView() {
+        return `
+        <div class="p-4">
+            <div class="bg-gray-900 rounded-2xl p-6 text-white shadow-xl relative overflow-hidden mb-4">
+                <div class="absolute -right-6 -top-6 text-[150px] opacity-5 text-white pointer-events-none"><i class="fas fa-microchip"></i></div>
+                
+                <div class="flex justify-between items-start mb-6 relative z-10">
+                    <div>
+                        <h2 class="font-bold text-[#00e5ff] flex items-center gap-2"><i class="fas fa-server"></i> CLOUD NODE</h2>
+                        <p class="text-xs text-gray-400">ID: ${STATE.user.uid.substring(0,8)}</p>
+                    </div>
+                    <div class="bg-white/10 px-2 py-1 rounded text-[10px] font-mono border border-white/20">v4.2 ACTIVE</div>
+                </div>
+
+                <div class="flex justify-center mb-8 relative z-10">
+                    <div class="w-48 h-48 rounded-full border-4 ${STATE.mining.active ? 'border-[#00e5ff]' : 'border-gray-700'} bg-black/40 backdrop-blur flex items-center justify-center shadow-[0_0_30px_rgba(0,229,255,0.2)]">
+                        <i class="fas fa-fan text-7xl text-gray-500 ${STATE.mining.active ? 'text-[#00e5ff] spin-fan' : ''}"></i>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3 mb-6 relative z-10">
+                    <div class="bg-white/5 p-3 rounded-lg border border-white/5">
+                        <div class="text-[10px] text-gray-400 uppercase tracking-wider">Balance</div>
+                        <div class="text-xl font-mono font-bold text-yellow-400 flex items-baseline gap-1">
+                             <span id="live-balance">${STATE.user.balance.toFixed(8)}</span> <span class="text-[10px]">CTY</span>
+                        </div>
+                    </div>
+                    <div class="bg-white/5 p-3 rounded-lg border border-white/5">
+                        <div class="text-[10px] text-gray-400 uppercase tracking-wider">Hashrate</div>
+                        <div class="text-xl font-mono font-bold text-white">15.0 MH/s</div>
+                    </div>
+                </div>
+
+                <button onclick="toggleMining()" class="w-full py-4 rounded-xl font-black tracking-widest transition-all relative z-10 ${STATE.mining.active ? 'bg-red-500 shadow-lg shadow-red-500/40' : 'bg-[#1877F2] shadow-lg shadow-blue-500/40'}">
+                    ${STATE.mining.active ? 'STOP MINING' : 'START MINING'}
+                </button>
+            </div>
+            
+            <div class="bg-blue-50 border border-blue-100 p-4 rounded-xl flex gap-3 items-center">
+                <i class="fas fa-info-circle text-blue-500 text-xl"></i>
+                <div class="text-xs text-blue-800 leading-snug">
+                    <strong>Note:</strong> Mined tokens are stored in the Cloud Contract. Withdrawals open after the countdown ends.
+                </div>
+            </div>
+        </div>`;
+    }
+
+    function WalletView() {
+        const apps = [
+            { name: "Store", icon: "fa-store", color: "bg-pink-500" },
+            { name: "Games", icon: "fa-gamepad", color: "bg-purple-500" },
+            { name: "Trade", icon: "fa-chart-line", color: "bg-green-500" },
+            { name: "Travel", icon: "fa-plane", color: "bg-blue-400" },
+            { name: "Exchange", icon: "fa-sync", color: "bg-orange-500" },
+            { name: "Forex", icon: "fa-globe", color: "bg-teal-500" }
+        ];
+
+        return `
+        <div class="p-4">
+            <!-- Balance Card -->
+            <div class="bg-gradient-to-r from-[#1877F2] to-[#00c6ff] rounded-2xl p-6 text-white shadow-lg mb-6">
+                <p class="text-xs text-blue-100 uppercase font-bold mb-1">Total Portfolio</p>
+                <h2 class="text-4xl font-bold mb-6">$ 0.00</h2>
+                <div class="flex gap-3">
+                    <button class="flex-1 bg-white/20 py-2.5 rounded-lg text-sm font-bold backdrop-blur hover:bg-white/30 transition">Send</button>
+                    <button class="flex-1 bg-white/20 py-2.5 rounded-lg text-sm font-bold backdrop-blur hover:bg-white/30 transition">Receive</button>
+                </div>
+            </div>
+
+            <!-- Apps Grid -->
+            <h3 class="font-bold text-gray-800 mb-3 ml-1 text-sm uppercase tracking-wide">Ecosystem Apps</h3>
+            <div class="grid grid-cols-3 gap-3 mb-6">
+                ${apps.map(app => `
+                    <div class="bg-white aspect-square rounded-xl shadow-sm border border-gray-100 flex flex-col items-center justify-center gap-2 relative overflow-hidden group">
+                        <div class="absolute inset-0 bg-gray-100/80 z-10 flex flex-col items-center justify-center backdrop-blur-[1px]">
+                             <i class="fas fa-lock text-gray-400 mb-1"></i>
+                             <span class="text-[9px] font-bold bg-gray-200 text-gray-600 px-1.5 py-0.5 rounded">SOON</span>
+                        </div>
+                        <div class="w-10 h-10 ${app.color} rounded-full flex items-center justify-center text-white shadow-md text-lg">
+                            <i class="fas ${app.icon}"></i>
+                        </div>
+                        <span class="text-xs font-bold text-gray-600">${app.name}</span>
+                    </div>
+                `).join('')}
+            </div>
+            
+            <!-- Countdown Banner -->
+            <div class="bg-yellow-50 border border-yellow-200 p-3 rounded-lg flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <i class="fas fa-rocket text-yellow-600"></i>
+                    <span class="text-xs font-bold text-yellow-800">Launch Countdown</span>
+                </div>
+                <span class="text-sm font-mono font-bold text-yellow-700" id="countdown-timer">${getCountdown()}</span>
+            </div>
+        </div>`;
+    }
+
+    function ProfileView() {
+        return `
+        <div class="bg-white min-h-[80vh]">
+            <div class="h-40 bg-gray-300 relative group overflow-hidden">
+                <img src="${STATE.user.cover}" class="w-full h-full object-cover">
+                <div class="absolute inset-0 bg-black/20 group-hover:bg-black/40 transition"></div>
+                <button class="absolute bottom-2 right-2 bg-black/50 text-white p-2 rounded-full backdrop-blur-sm"><i class="fas fa-camera"></i></button>
+            </div>
+            
+            <div class="px-4 relative -mt-12 mb-4">
+                <div class="flex justify-between items-end">
+                    <div class="relative">
+                        <img src="${STATE.user.avatar}" class="w-28 h-28 rounded-full border-4 border-white bg-white object-cover shadow-sm">
+                        <button class="absolute bottom-0 right-0 bg-gray-100 p-1.5 rounded-full border-2 border-white shadow-sm"><i class="fas fa-camera text-gray-700 text-xs"></i></button>
+                    </div>
+                    <button class="mb-3 bg-gray-200 px-4 py-2 rounded-lg text-sm font-bold text-gray-700 active:bg-gray-300">Edit Profile</button>
+                </div>
+                
+                <div class="mt-3">
+                    <h1 class="text-2xl font-bold text-gray-900 flex items-center gap-1">
+                        ${STATE.user.name} 
+                        <i class="fas fa-check-circle text-blue-500 text-sm"></i>
+                    </h1>
+                    <p class="text-gray-500 text-sm mb-4 leading-relaxed">${STATE.user.bio}</p>
+                    
+                    <div class="bg-gray-50 border border-gray-100 p-3 rounded-xl mb-4 flex items-center gap-3">
+                        <div class="w-10 h-10 bg-[#1877F2]/10 text-[#1877F2] rounded-full flex items-center justify-center">
+                            <i class="fas fa-music"></i>
+                        </div>
+                        <div class="flex-1">
+                            <div class="text-xs font-bold text-gray-500 uppercase">Profile Anthem</div>
+                            <div class="text-sm font-bold text-gray-800">Cryptinity Theme.mp3</div>
+                        </div>
+                        <i class="fas fa-play-circle text-2xl text-gray-300 cursor-pointer hover:text-[#1877F2]"></i>
+                    </div>
+
+                    <div class="border-t pt-4">
+                        <div class="flex justify-between items-center mb-3">
+                            <h3 class="font-bold text-lg">Friends</h3>
+                            <span class="text-[#1877F2] text-sm font-medium">Find Friends</span>
+                        </div>
+                        <p class="text-center text-gray-500 text-sm py-4">No friends yet. Connect with the community!</p>
+                    </div>
+                </div>
+            </div>
+        </div>`;
+    }
+
+    function MenuView() {
+        return `
+        <div class="p-4 bg-gray-100 min-h-screen">
+            <div class="bg-white p-3 rounded-lg shadow-sm flex items-center gap-3 mb-4 active:bg-gray-50" onclick="navigate('profile')">
+                <img src="${STATE.user.avatar}" class="w-10 h-10 rounded-full">
+                <div>
+                    <div class="font-bold text-gray-900">${STATE.user.name}</div>
+                    <div class="text-xs text-gray-500">View your profile</div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 mb-4">
+                <button onclick="navigate('whitepaper')" class="bg-white p-4 rounded-lg shadow-sm flex flex-col items-center justify-center gap-2 active:scale-95 transition">
+                     <i class="fas fa-file-alt text-2xl text-[#1877F2]"></i>
+                     <span class="font-bold text-sm text-gray-700">Whitepaper</span>
+                </button>
+                <button class="bg-white p-4 rounded-lg shadow-sm flex flex-col items-center justify-center gap-2 active:scale-95 transition">
+                     <i class="fas fa-cog text-2xl text-[#1877F2]"></i>
+                     <span class="font-bold text-sm text-gray-700">Settings</span>
+                </button>
+            </div>
+
+            <div class="bg-white rounded-lg shadow-sm overflow-hidden mb-6">
+                <div class="p-3 border-b text-[10px] font-bold text-gray-400 uppercase tracking-wider bg-gray-50">Community</div>
+                <div class="grid grid-cols-4 p-4 text-center">
+                    <a href="https://t.me/cryptinitymain" target="_blank" class="text-blue-400 flex flex-col items-center gap-1"><i class="fab fa-telegram text-2xl"></i><span class="text-[10px] text-gray-600">Telegram</span></a>
+                    <a href="https://www.x.com/cryptinity85164" target="_blank" class="text-black flex flex-col items-center gap-1"><i class="fab fa-x-twitter text-2xl"></i><span class="text-[10px] text-gray-600">X</span></a>
+                    <a href="https://www.youtube.com/@cryptinity" target="_blank" class="text-red-600 flex flex-col items-center gap-1"><i class="fab fa-youtube text-2xl"></i><span class="text-[10px] text-gray-600">YouTube</span></a>
+                    <a href="https://www.facebook.com/cryptinity" target="_blank" class="text-blue-700 flex flex-col items-center gap-1"><i class="fab fa-facebook text-2xl"></i><span class="text-[10px] text-gray-600">Facebook</span></a>
+                </div>
+            </div>
+
+            <button onclick="location.reload()" class="w-full bg-gray-200 py-3 rounded-lg font-bold text-gray-600 active:bg-gray-300">Log Out</button>
+            
+            <div class="text-center mt-6 mb-10 text-xs text-gray-400">
+                <i class="fas fa-infinity text-lg mb-1 block"></i>
+                CRYPTINITY v1.0.0 (Production)<br>
+                Secured by Firebase
+            </div>
+        </div>`;
+    }
+
+    function WhitepaperView() {
+        return `
+        <div class="bg-white min-h-screen">
+            <div class="bg-[#1877F2] text-white p-4 flex gap-3 items-center sticky top-0 shadow-lg z-30">
+                <button onclick="navigate('menu')"><i class="fas fa-arrow-left text-xl"></i></button>
+                <h2 class="font-bold text-lg">Whitepaper</h2>
+            </div>
+            <div class="p-6 max-w-2xl mx-auto text-gray-800">
+                <div class="text-center mb-8 pb-8 border-b">
+                    <i class="fas fa-infinity text-6xl text-[#1877F2] mb-4 logo-glow"></i>
+                    <h1 class="text-3xl font-black text-gray-900">CRYPTINITY</h1>
+                    <p class="text-xs text-gray-500 font-mono mt-2">Architecture of the Web4 Economy</p>
+                </div>
+                
+                <div class="space-y-6">
+                    <section>
+                        <h3 class="text-xl font-bold text-[#1877F2] mb-2">1. Abstract</h3>
+                        <p class="text-sm leading-relaxed text-gray-600">The digital world is fractured. Users hold social capital on Facebook, financial capital on Binance, and consumption power on Amazon. Web3 promised a solution but failed on UX. Cryptinity introduces Web4: a unified layer where AI automation, blockchain sovereignty, and social behavior converge.</p>
+                    </section>
+                    <section>
+                        <h3 class="text-xl font-bold text-[#1877F2] mb-2">2. Mission</h3>
+                        <p class="text-sm leading-relaxed text-gray-600">To dismantle the barriers between Web2 usability and Web3 ownership. We empower users by paying them for their time.</p>
+                    </section>
+                    <section>
+                        <h3 class="text-xl font-bold text-[#1877F2] mb-2">3. The 4 Pillars</h3>
+                        <ul class="list-disc pl-5 text-sm space-y-2 text-gray-600">
+                            <li><strong>SocialFi:</strong> "Likes" equate to micro-transactions.</li>
+                            <li><strong>Marketplace:</strong> P2P decentralized commerce layer.</li>
+                            <li><strong>Finance:</strong> AI-guided trading interface.</li>
+                            <li><strong>Cloud Mining:</strong> Gamified liquidity provision.</li>
+                        </ul>
+                    </section>
+                </div>
+            </div>
+        </div>`;
+    }
+
+</script>
+</body>
+</html>
+
